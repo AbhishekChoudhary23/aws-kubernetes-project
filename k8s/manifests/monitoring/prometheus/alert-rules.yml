@@ -1,0 +1,95 @@
+# SLO: 99% of backend requests succeed (non-5xx) over 30 days.
+# Error budget = 1%. Burn rate = observed error ratio / 0.01.
+# Alerts follow the multi-window, multi-burn-rate pattern from the Google SRE
+# Workbook: the long window proves the burn is significant, the short window
+# proves it is still happening.
+groups:
+  - name: backend-sli-recording
+    rules:
+      - record: job:http_requests:rate5m
+        expr: sum by (job) (rate(http_requests_total{job="kubernetes-pods-observability"}[5m]))
+
+      - record: job:http_request_errors:ratio_rate5m
+        expr: |
+          sum by (job) (rate(http_requests_total{job="kubernetes-pods-observability",status=~"5.."}[5m]))
+          /
+          sum by (job) (rate(http_requests_total{job="kubernetes-pods-observability"}[5m]))
+
+      - record: job:http_request_errors:ratio_rate30m
+        expr: |
+          sum by (job) (rate(http_requests_total{job="kubernetes-pods-observability",status=~"5.."}[30m]))
+          /
+          sum by (job) (rate(http_requests_total{job="kubernetes-pods-observability"}[30m]))
+
+      - record: job:http_request_errors:ratio_rate1h
+        expr: |
+          sum by (job) (rate(http_requests_total{job="kubernetes-pods-observability",status=~"5.."}[1h]))
+          /
+          sum by (job) (rate(http_requests_total{job="kubernetes-pods-observability"}[1h]))
+
+      - record: job:http_request_errors:ratio_rate6h
+        expr: |
+          sum by (job) (rate(http_requests_total{job="kubernetes-pods-observability",status=~"5.."}[6h]))
+          /
+          sum by (job) (rate(http_requests_total{job="kubernetes-pods-observability"}[6h]))
+
+      - record: job:http_request_duration_seconds:p95_rate5m
+        expr: |
+          histogram_quantile(0.95,
+            sum by (job, le) (rate(http_request_duration_seconds_bucket{job="kubernetes-pods-observability"}[5m])))
+
+  - name: backend-slo-alerts
+    rules:
+      # 14.4x burn spends 2% of the 30-day budget in 1 hour.
+      - alert: BackendErrorBudgetFastBurn
+        expr: |
+          job:http_request_errors:ratio_rate1h > (14.4 * 0.01)
+          and
+          job:http_request_errors:ratio_rate5m > (14.4 * 0.01)
+        for: 2m
+        labels:
+          severity: page
+        annotations:
+          summary: Backend is burning its error budget at more than 14.4x
+          description: '5xx ratio is {{ $value | humanizePercentage }} over 1h. At this rate the 30-day budget is gone in about 2 days.'
+
+      # 6x burn spends 5% of the 30-day budget in 6 hours.
+      - alert: BackendErrorBudgetSlowBurn
+        expr: |
+          job:http_request_errors:ratio_rate6h > (6 * 0.01)
+          and
+          job:http_request_errors:ratio_rate30m > (6 * 0.01)
+        for: 15m
+        labels:
+          severity: ticket
+        annotations:
+          summary: Backend is burning its error budget at more than 6x
+          description: '5xx ratio is {{ $value | humanizePercentage }} over 6h.'
+
+      - alert: BackendHighLatencyP95
+        expr: job:http_request_duration_seconds:p95_rate5m > 0.5
+        for: 10m
+        labels:
+          severity: ticket
+        annotations:
+          summary: Backend p95 latency is above 500ms
+          description: 'p95 latency is {{ $value | humanizeDuration }} over 5m.'
+
+  - name: backend-availability-alerts
+    rules:
+      - alert: BackendTargetDown
+        expr: up{job="kubernetes-pods-observability"} == 0
+        for: 2m
+        labels:
+          severity: ticket
+        annotations:
+          summary: 'Backend pod {{ $labels.pod }} is failing its metrics scrape'
+
+      - alert: BackendAllTargetsDown
+        expr: absent(up{job="kubernetes-pods-observability"} == 1)
+        for: 2m
+        labels:
+          severity: page
+        annotations:
+          summary: No healthy backend pod is being scraped
+          description: Every backend target is down or has disappeared from service discovery.

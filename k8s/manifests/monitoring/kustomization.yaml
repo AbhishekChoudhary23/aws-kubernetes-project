@@ -5,11 +5,17 @@ kind: Kustomization
 resources:
   - monitoring-stack.yaml
 
-# Build the dashboard JSON file into a ConfigMap.
-# Kustomize adds a content hash to the ConfigMap name and rewrites the
-# Deployment's configMap reference when the JSON changes.
+# Build config files into ConfigMaps.
+# Kustomize adds a content hash to each ConfigMap name and rewrites the
+# Deployment's configMap reference, so changing a file rolls the pods and
+# Prometheus/Grafana never keep running with stale config.
 configMapGenerator:
   - name: grafana-sre-dashboard
     namespace: monitoring
     files:
       - SRE-grafana-dashboard.json
+  - name: prometheus-config
+    namespace: monitoring
+    files:
+      - prometheus/prometheus.yml
+      - prometheus/alert-rules.yml
