@@ -17,3 +17,17 @@ spec:
         target:
           type: Utilization
           averageUtilization: 70
+  behavior:
+    # Scale up fast on load, scale down slowly to avoid replica flapping.
+    scaleUp:
+      stabilizationWindowSeconds: 0
+      policies:
+        - type: Pods
+          value: 2
+          periodSeconds: 60
+    scaleDown:
+      stabilizationWindowSeconds: 300
+      policies:
+        - type: Pods
+          value: 1
+          periodSeconds: 60

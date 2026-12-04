@@ -1,0 +1,14 @@
+# Keeps at least one replica serving during voluntary disruptions
+# (node drains, node group upgrades, cluster autoscaler scale-in).
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: frontend-pdb
+  namespace: observability
+  labels:
+    app: frontend
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: frontend
