@@ -1,0 +1,2 @@
+# Copy to backend.hcl (gitignored) and set your state bucket name.
+bucket = "terraform-sandbox-<account-id>-<region>"

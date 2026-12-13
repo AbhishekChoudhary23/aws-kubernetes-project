@@ -47,3 +47,5 @@ desktop.ini
 .idea/
 
 install_monitoring.sh
+# Terraform backend config (holds the account-specific state bucket name)
+backend.hcl

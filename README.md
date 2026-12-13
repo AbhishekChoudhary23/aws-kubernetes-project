@@ -1,6 +1,11 @@
 # AWS EKS Observability Project (Amazon ECR + Terraform + CloudFormation + Kubernetes)
 
 ## Architecture Overview
+
+![AWS architecture diagram](docs/architecture.svg)
+
+The interactive source is [diagram.html](diagram.html), which also describes the request and delivery flows. Open it in a browser. After editing it, regenerate `docs/architecture.svg` so this image stays in sync.
+
 - **Infrastructure Layer (`terraform/`)**: Provisions the AWS VPC, public/private subnets across 2 Availability Zones, NAT Gateway, Amazon ECR repositories (`observability-backend` and `observability-frontend`), and least-privilege IAM roles (`eks-cluster-role` and `eks-node-role`).
 - **EKS Cluster Layer (`cloudformation/observability-eks.yaml`)**: Provisions the Amazon EKS control plane, control plane security group, pre-node networking add-ons (`vpc-cni`, `kube-proxy`, `eks-pod-identity-agent`), managed node group (`AL2023_x86_64_STANDARD`), post-node add-ons (`coredns`, `eks-node-monitoring-agent`), and the `AWSLoadBalancerControllerIAMPolicy`.
 - **Container Registry (Amazon ECR)**: Application images are stored in Amazon ECR (`<account-id>.dkr.ecr.<region>.amazonaws.com/observability-backend` and `observability-frontend`). Because the EKS Worker Node IAM Role includes `AmazonEC2ContainerRegistryReadOnly`, nodes pull images natively from ECR without requiring Kubernetes `imagePullSecrets`.
@@ -11,7 +16,8 @@
 ### 1. Provision Base Network, ECR & IAM via Terraform
 ```bash
 cd terraform
-terraform init
+cp backend.hcl.example backend.hcl   # set your state bucket name
+terraform init -backend-config=backend.hcl
 terraform apply
 ```
 
