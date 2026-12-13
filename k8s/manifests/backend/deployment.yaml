@@ -52,7 +52,7 @@ spec:
               app: backend
       containers:
         - name: backend
-          image: 988067790077.dkr.ecr.ap-south-1.amazonaws.com/observability-backend:latest
+          image: 988067790077.dkr.ecr.ap-south-1.amazonaws.com/observability-backend:prod-1-54906ed
           imagePullPolicy: Always
           ports:
             - name: http
