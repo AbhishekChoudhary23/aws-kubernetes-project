@@ -1,8 +1,6 @@
 # AWS EKS Observability Project (Amazon ECR + Terraform + CloudFormation + Kubernetes)
 
 ## Architecture Overview
-Diagrams of the AWS infrastructure, delivery pipeline and request flow: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
-
 - **Infrastructure Layer (`terraform/`)**: Provisions the AWS VPC, public/private subnets across 2 Availability Zones, NAT Gateway, Amazon ECR repositories (`observability-backend` and `observability-frontend`), and least-privilege IAM roles (`eks-cluster-role` and `eks-node-role`).
 - **EKS Cluster Layer (`cloudformation/observability-eks.yaml`)**: Provisions the Amazon EKS control plane, control plane security group, pre-node networking add-ons (`vpc-cni`, `kube-proxy`, `eks-pod-identity-agent`), managed node group (`AL2023_x86_64_STANDARD`), post-node add-ons (`coredns`, `eks-node-monitoring-agent`), and the `AWSLoadBalancerControllerIAMPolicy`.
 - **Container Registry (Amazon ECR)**: Application images are stored in Amazon ECR (`<account-id>.dkr.ecr.<region>.amazonaws.com/observability-backend` and `observability-frontend`). Because the EKS Worker Node IAM Role includes `AmazonEC2ContainerRegistryReadOnly`, nodes pull images natively from ECR without requiring Kubernetes `imagePullSecrets`.
