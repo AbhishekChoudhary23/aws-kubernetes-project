@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AWS EKS Observability Project - Architecture</title>
+<style>
+  body { margin: 24px; font-family: "Amazon Ember", "Segoe UI", Helvetica, Arial, sans-serif; color: #232F3E; background: #fff; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  p.sub { margin: 0 0 16px; color: #545B64; font-size: 14px; }
+  svg { width: 100%; height: auto; max-width: 1780px; display: block; }
+  svg text { font-size: 12px; fill: #232F3E; paint-order: stroke; stroke: #fff; stroke-width: 3px; stroke-linejoin: round; }
+  svg text.glyph { fill: #fff; stroke: none; font-weight: 700; font-size: 13px; }
+  svg text.group { font-weight: 700; font-size: 12px; }
+  svg text.edge { font-size: 11px; fill: #545B64; }
+  .notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 24px; margin-top: 20px; font-size: 14px; }
+  .notes h2 { font-size: 15px; margin: 0 0 6px; }
+  .notes ol, .notes ul { margin: 0; padding-left: 20px; line-height: 1.6; }
+  .legend span { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; vertical-align: middle; }
+  code { background: #F2F3F3; padding: 1px 4px; border-radius: 3px; }
+</style>
+</head>
+<body>
+<h1>AWS EKS Observability Project</h1>
+<p class="sub">Architecture of the <code>aws-prod</code> branch: Terraform + CloudFormation on AWS, GitOps with Argo CD, Prometheus/Grafana SLO monitoring.</p>
+
+<svg id="diagram" viewBox="0 0 1780 1040" xmlns="http://www.w3.org/2000/svg" role="img"
+     aria-label="AWS architecture diagram of the EKS observability project">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#545B64"/>
+    </marker>
+  </defs>
+</svg>
+
+<div class="notes">
+  <div>
+    <h2>Request flow</h2>
+    <ol>
+      <li>Users reach the internet-facing ALB on port 80 through the internet gateway.</li>
+      <li>The ALB sends <code>/api</code> to backend pod IPs and all other paths to frontend pod IPs.</li>
+      <li>The frontend (nginx, port 8080) serves the UI and proxies <code>/api/</code> to <code>backend-service</code>.</li>
+      <li>The backend records <code>http_requests_total</code> and <code>http_request_duration_seconds</code>.</li>
+      <li>Prometheus scrapes backend pods every 10s and evaluates SLO burn-rate alerts; Grafana shows the SRE dashboard.</li>
+    </ol>
+  </div>
+  <div>
+    <h2>Delivery flow (GitOps)</h2>
+    <ol>
+      <li>A push to <code>aws-prod</code> under <code>application/**</code> triggers <code>deploy.yml</code>.</li>
+      <li>CI runs backend tests, builds both images and pushes them to ECR tagged <code>prod-&lt;run&gt;-&lt;sha&gt;</code>.</li>
+      <li>CI commits the new image tags into <code>k8s/manifests</code> on <code>aws-prod</code>.</li>
+      <li>Argo CD polls Git every 30s and rolls out with <code>maxUnavailable: 0</code>.</li>
+      <li>Pull requests run <code>ci.yml</code>: tests, ShellCheck, hadolint, terraform validate, kubeconform, promtool.</li>
+    </ol>
+  </div>
+  <div class="legend">
+    <h2>Legend</h2>
+    <ul style="list-style:none;padding:0">
+      <li><span style="background:#8C4FFF"></span>Networking &amp; content delivery</li>
+      <li><span style="background:#ED7100"></span>Containers &amp; compute</li>
+      <li><span style="background:#7AA116"></span>Storage</li>
+      <li><span style="background:#DD344C"></span>Security, identity &amp; compliance</li>
+      <li><span style="background:#E7157B"></span>Management &amp; governance</li>
+      <li><span style="background:#326CE5"></span>Kubernetes workloads</li>
+    </ul>
+    <p style="font-size:12px;color:#545B64">Icons follow AWS architecture-diagram colours and group conventions; they are simplified, not the official AWS icon set.</p>
+  </div>
+</div>
+
+<script>
+const NS = "http://www.w3.org/2000/svg";
+const svg = document.getElementById("diagram");
+
+const C = {
+  network: "#8C4FFF", compute: "#ED7100", storage: "#7AA116", security: "#DD344C",
+  mgmt: "#E7157B", k8s: "#326CE5", ext: "#232F3E", prom: "#E6522C", grafana: "#F46800", argo: "#EF7B4D"
+};
+
+function el(tag, attrs, parent = svg) {
+  const e = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  parent.appendChild(e);
+  return e;
+}
+
+function text(x, y, str, attrs = {}) {
+  const t = el("text", { x, y, ...attrs });
+  t.textContent = str;
+  return t;
+}
+
+// AWS group boxes. style: stroke colour, dashed, fill; labelAt "bottom" puts the label on the bottom edge.
+const groups = [
+  { x: 220, y: 20,  w: 1260, h: 965, label: "AWS Cloud", stroke: "#232F3E" },
+  { x: 240, y: 60,  w: 1220, h: 905, label: "Region: ap-south-1 (Mumbai)", stroke: "#00A4A6", dash: true },
+  { x: 260, y: 100, w: 975,  h: 845, label: "VPC 10.0.0.0/16  (Terraform)", stroke: "#8C4FFF" },
+  { x: 285, y: 135, w: 465,  h: 795, label: "Availability Zone ap-south-1a", stroke: "#147EBA", dash: true },
+  { x: 765, y: 135, w: 455,  h: 795, label: "Availability Zone ap-south-1b", stroke: "#147EBA", dash: true },
+  { x: 300, y: 165, w: 435,  h: 135, label: "Public subnet 10.0.1.0/24", stroke: "#7AA116", fill: "#F2F6E8" },
+  { x: 780, y: 165, w: 425,  h: 135, label: "Public subnet 10.0.2.0/24", stroke: "#7AA116", fill: "#F2F6E8" },
+  { x: 300, y: 315, w: 435,  h: 600, label: "Private subnet 10.0.10.0/24", stroke: "#00A4A6", fill: "#E6F6F7" },
+  { x: 780, y: 315, w: 425,  h: 600, label: "Private subnet 10.0.11.0/24", stroke: "#00A4A6", fill: "#E6F6F7" },
+  { x: 320, y: 350, w: 865,  h: 545, label: "Amazon EKS cluster observability-eks (K8s 1.36)  ·  managed node group 2-3 × m7i-flex.large, AL2023  (CloudFormation)", stroke: "#ED7100", fill: "#FFFFFF", labelAt: "bottom" },
+  { x: 340, y: 395, w: 410,  h: 230, label: "namespace: observability", stroke: "#879196", dash: true },
+  { x: 780, y: 395, w: 385,  h: 230, label: "namespace: monitoring", stroke: "#879196", dash: true },
+  { x: 340, y: 645, w: 410,  h: 230, label: "namespace: argocd", stroke: "#879196", dash: true },
+  { x: 780, y: 645, w: 385,  h: 230, label: "namespace: kube-system", stroke: "#879196", dash: true },
+];
+
+for (const g of groups) {
+  el("rect", {
+    x: g.x, y: g.y, width: g.w, height: g.h, rx: 4,
+    fill: g.fill || "none", stroke: g.stroke, "stroke-width": 1.5,
+    ...(g.dash ? { "stroke-dasharray": "6 4" } : {})
+  });
+  const ly = g.labelAt === "bottom" ? g.y + g.h - 8 : g.y + 17;
+  text(g.x + 10, ly, g.label, { class: "group", style: `fill:${g.stroke}` });
+}
+
+// Edges are drawn before icons so icons sit on top of line ends.
+const edges = [
+  { pts: [[260, 204], [260, 185], [757, 185], [757, 202]], label: "HTTP :80", at: [520, 180] },
+  { pts: [[110, 232], [230, 232]], label: "", at: [0, 0], from: 28 },
+  { pts: [[392, 232], [290, 232]], label: "egress", at: [340, 250] },
+  { pts: [[420, 350], [420, 262]] },
+  { pts: [[740, 262], [740, 372], [500, 372], [500, 450]], label: "/  (default)", at: [610, 366] },
+  { pts: [[752, 262], [752, 384], [660, 384], [660, 450]], label: "/api", at: [705, 400] },
+  { pts: [[530, 480], [630, 480]], label: "proxy /api/", at: [580, 472], dash: true },
+  { pts: [[840, 480], [690, 480]], label: "scrape /metrics", at: [765, 498] },
+  { pts: [[1040, 480], [900, 480]], label: "PromQL", at: [970, 472] },
+  { pts: [[830, 730], [772, 730], [772, 264]], label: "manages ALB", at: [784, 690], rot: true },
+  { pts: [[1185, 430], [1250, 430], [1250, 180], [1317, 180]], label: "image pull", at: [1262, 320], rot: true },
+  { pts: [[1185, 670], [1317, 670]], label: "kubelet ↔ API", at: [1252, 662], both: true },
+  { pts: [[1570, 180], [1378, 180]], label: "push images", at: [1470, 172] },
+  { pts: [[1588, 210], [1588, 370]], label: "commit image tag", at: [1580, 294], anchor: "end" },
+  { pts: [[1612, 370], [1612, 210]], label: "push triggers CI", at: [1620, 294], anchor: "start" },
+  { pts: [[1600, 590], [1600, 430]], label: "git push", at: [1608, 512], anchor: "start" },
+  { pts: [[1628, 400], [1740, 400], [1740, 1012], [420, 1012], [420, 750]], label: "Argo CD pulls k8s/manifests from aws-prod every 30s (GitOps)", at: [1080, 1005] },
+];
+
+for (const e of edges) {
+  const d = e.pts.map((p, i) => (i ? "L" : "M") + p[0] + "," + p[1]).join(" ");
+  el("path", {
+    d, fill: "none", stroke: "#545B64", "stroke-width": 1.4,
+    "marker-end": "url(#arrow)",
+    ...(e.both ? { "marker-start": "url(#arrow)" } : {}),
+    ...(e.dash ? { "stroke-dasharray": "5 4" } : {})
+  });
+  if (e.label) {
+    const attrs = { class: "edge", "text-anchor": e.anchor || "middle" };
+    if (e.rot) attrs.transform = `rotate(-90 ${e.at[0]} ${e.at[1]})`;
+    text(e.at[0], e.at[1], e.label, attrs);
+  }
+}
+
+// Service icons: a coloured tile with a short glyph, labels below (or to the right).
+const nodes = [
+  { x: 110,  y: 232, color: C.ext,     glyph: "Users", label: ["Users", "web browser"] },
+  { x: 260,  y: 232, color: C.network, glyph: "IGW",   label: ["Internet", "gateway"] },
+  { x: 420,  y: 232, color: C.network, glyph: "NAT",   label: ["NAT gateway", "single, cost-saving"], side: "right" },
+  { x: 757,  y: 232, color: C.network, glyph: "ALB",   label: ["Application Load Balancer", "internet-facing, spans both AZs"], side: "right" },
+  { x: 500,  y: 480, color: C.k8s,     glyph: "Pod",   label: ["frontend", "nginx-unprivileged :8080"] },
+  { x: 660,  y: 480, color: C.k8s,     glyph: "Pod",   label: ["backend", "Node.js + prom-client :5000"] },
+  { x: 870,  y: 480, color: C.prom,    glyph: "Prom",  label: ["Prometheus v2.54", "SLO burn-rate alerts"] },
+  { x: 1070, y: 480, color: C.grafana, glyph: "Graf",  label: ["Grafana 11.2", "SRE dashboard"] },
+  { x: 420,  y: 722, color: C.argo,    glyph: "Argo",  label: ["Argo CD"], side: "right" },
+  { x: 860,  y: 722, color: C.compute, glyph: "LBC",   label: ["AWS Load Balancer", "Controller (IRSA role)"] },
+  { x: 1347, y: 180, color: C.compute, glyph: "ECR",   label: ["Amazon ECR", "observability-backend", "observability-frontend"] },
+  { x: 1347, y: 350, color: C.storage, glyph: "S3",    label: ["Amazon S3", "Terraform state"] },
+  { x: 1347, y: 510, color: C.security, glyph: "IAM",  label: ["AWS IAM", "cluster, node, IRSA roles"] },
+  { x: 1347, y: 670, color: C.compute, glyph: "EKS",   label: ["EKS control plane", "AWS-managed"] },
+  { x: 1347, y: 830, color: C.mgmt,    glyph: "CFN",   label: ["AWS CloudFormation", "EKS cluster + node group"] },
+  { x: 1600, y: 180, color: C.ext,     glyph: "CI",    label: ["GitHub Actions", "deploy.yml · ci.yml"], side: "right" },
+  { x: 1600, y: 400, color: C.ext,     glyph: "Git",   label: ["GitHub repo", "branch aws-prod"], side: "right", dy: 34 },
+  { x: 1600, y: 618, color: C.ext,     glyph: "Dev",   label: ["Developer", "Terraform · CloudFormation", "helper scripts"] },
+];
+
+for (const n of nodes) {
+  el("rect", { x: n.x - 28, y: n.y - 28, width: 56, height: 56, rx: 8, fill: n.color });
+  text(n.x, n.y + 5, n.glyph, { class: "glyph", "text-anchor": "middle" });
+  n.label.forEach((line, i) => {
+    const attrs = { "text-anchor": n.side === "right" ? "start" : "middle" };
+    if (i === 0) attrs["font-weight"] = "700";
+    const x = n.side === "right" ? n.x + 36 : n.x;
+    const y = n.side === "right" ? n.y - 6 + (n.dy || 0) + i * 14 : n.y + 44 + i * 14;
+    text(x, y, line, attrs);
+  });
+}
+
+// Free-text notes inside namespaces.
+const notes = [
+  [350, 590, "HPA 2-6 · PDB minAvailable 1 · zone/node spread"],
+  [350, 606, "non-root · read-only root FS · preStop drain"],
+  [790, 590, "config via Kustomize ConfigMaps (hash-suffixed)"],
+  [790, 606, "rule: 99% non-5xx over 30 days"],
+  [470, 770, "Applications (auto-sync, prune, self-heal):"],
+  [470, 786, "observability-platform: k8s/manifests"],
+  [470, 802, "monitoring-platform: k8s/manifests/monitoring"],
+  [940, 770, "EKS add-ons:"],
+  [940, 786, "vpc-cni · kube-proxy · coredns"],
+  [940, 802, "eks-pod-identity-agent"],
+  [940, 818, "eks-node-monitoring-agent"],
+];
+for (const [x, y, s] of notes) text(x, y, s, { style: "font-size:11px;fill:#545B64" });
+</script>
+</body>
+</html>
