@@ -1,9 +1,10 @@
 # ==============================================================================
 # Production-Grade Declarative Prometheus & Grafana Stack
 # (k8s/manifests/monitoring/monitoring-stack.yaml)
-# Synced automatically by ArgoCD from k8s/manifests/ or applied via:
+# Rendered by Kustomize (see kustomization.yaml). Synced by the ArgoCD
+# monitoring-platform Application, or applied manually via:
 #   kubectl apply -f k8s/manifests/namespace.yaml
-#   kubectl apply -f k8s/manifests/monitoring/monitoring-stack.yaml
+#   kubectl apply -k k8s/manifests/monitoring
 # ==============================================================================
 
 # ─── 1. PROMETHEUS RBAC (ServiceAccount, ClusterRole, ClusterRoleBinding) ────
@@ -53,60 +54,7 @@ subjects:
     name: prometheus
     namespace: monitoring
 ---
-# ─── 2. PROMETHEUS CONFIGURATION (Scrapes Backend Service & Pods Every 10s) ──
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: prometheus-config
-  namespace: monitoring
-  labels:
-    app: prometheus
-data:
-  prometheus.yml: |
-    global:
-      scrape_interval: 10s
-      evaluation_interval: 10s
-
-    scrape_configs:
-      - job_name: 'prometheus'
-        static_configs:
-          - targets: ['localhost:9090']
-
-      - job_name: 'observability-backend-service'
-        metrics_path: /metrics
-        static_configs:
-          - targets: ['backend-service.observability.svc.cluster.local:5000']
-            labels:
-              service: 'backend'
-              namespace: 'observability'
-
-      - job_name: 'kubernetes-pods-observability'
-        kubernetes_sd_configs:
-          - role: pod
-            namespaces:
-              names:
-                - observability
-        relabel_configs:
-          - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
-            action: keep
-            regex: true
-          - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_path]
-            action: replace
-            target_label: __metrics_path__
-            regex: (.+)
-          - source_labels: [__address__, __meta_kubernetes_pod_annotation_prometheus_io_port]
-            action: replace
-            regex: ([^:]+)(?::\d+)?;(\d+)
-            replacement: $1:$2
-            target_label: __address__
-          - source_labels: [__meta_kubernetes_namespace]
-            action: replace
-            target_label: namespace
-          - source_labels: [__meta_kubernetes_pod_name]
-            action: replace
-            target_label: pod
----
-# ─── 3. PROMETHEUS DEPLOYMENT & SERVICE ──────────────────────────────────────
+# ─── 2. PROMETHEUS DEPLOYMENT & SERVICE ──────────────────────────────────────
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -125,9 +73,20 @@ spec:
         app: prometheus
     spec:
       serviceAccountName: prometheus
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: prometheus
           image: prom/prometheus:v2.54.1
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
           args:
             - "--config.file=/etc/prometheus/prometheus.yml"
             - "--storage.tsdb.path=/prometheus/"
@@ -185,7 +144,7 @@ spec:
       targetPort: web
       protocol: TCP
 ---
-# ─── 4. GRAFANA AUTO-PROVISIONED DATASOURCE & SRE DASHBOARD ──────────────────
+# ─── 3. GRAFANA AUTO-PROVISIONED DATASOURCE & SRE DASHBOARD ──────────────────
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -225,7 +184,7 @@ data:
         options:
           path: /var/lib/grafana/dashboards
 ---
-# ─── 5. GRAFANA DEPLOYMENT & SERVICE ─────────────────────────────────────────
+# ─── 4. GRAFANA DEPLOYMENT & SERVICE ─────────────────────────────────────────
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -243,9 +202,20 @@ spec:
       labels:
         app: grafana
     spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 472
+        runAsGroup: 472
+        fsGroup: 472
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: grafana
           image: grafana/grafana:11.2.0
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
           ports:
             - name: http
               containerPort: 3000

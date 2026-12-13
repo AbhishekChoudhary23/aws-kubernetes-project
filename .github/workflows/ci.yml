@@ -1,0 +1,96 @@
+name: CI (Lint, Test & Validate)
+
+# Runs on every pull request and on pushes to branches that are not deployed.
+# Needs no AWS credentials: everything here is static analysis or local tests,
+# so broken changes are caught before they reach the deploy pipeline.
+on:
+  pull_request:
+  push:
+    branches-ignore:
+      - aws-prod
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend-test:
+    name: Backend Unit Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: application/backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: application/backend/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm audit --omit=dev --audit-level=high
+
+  docker-build:
+    name: Docker Build (no push)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        app: [backend, frontend]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lint Dockerfile
+        run: docker run --rm -i hadolint/hadolint < "application/${{ matrix.app }}/Dockerfile"
+      - name: Build image
+        run: docker build -t "${{ matrix.app }}:ci" "application/${{ matrix.app }}"
+
+  shell-lint:
+    name: ShellCheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      # shellcheck is preinstalled on GitHub-hosted Ubuntu runners.
+      - run: shellcheck --severity=warning ./*.sh scripts/*.sh
+
+  terraform-validate:
+    name: Terraform fmt & validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: terraform
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - run: terraform fmt -check -recursive
+      # -backend=false: validate needs providers, not the remote state bucket.
+      - run: terraform init -backend=false -input=false
+      - run: terraform validate
+
+  k8s-validate:
+    name: Kubernetes Manifest Validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Render manifests
+        run: |
+          mkdir -p rendered
+          # App manifests are plain YAML; the monitoring stack is a Kustomize build.
+          find k8s/manifests -name '*.yaml' -not -path '*/monitoring/*' -exec cp --parents {} rendered/ \;
+          kubectl kustomize k8s/manifests/monitoring > rendered/monitoring.yaml
+      - name: Validate against Kubernetes schemas
+        run: |
+          docker run --rm -v "$PWD/rendered:/rendered" ghcr.io/yannh/kubeconform:latest \
+            -strict -summary -kubernetes-version 1.31.0 /rendered
+      - name: Validate Prometheus config and alert rules
+        run: |
+          docker run --rm -v "$PWD/k8s/manifests/monitoring/prometheus:/etc/prometheus:ro" \
+            --entrypoint promtool prom/prometheus:v2.54.1 \
+            check config /etc/prometheus/prometheus.yml

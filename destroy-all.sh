@@ -14,6 +14,7 @@
 # Usage:
 #   ./destroy-all.sh                  # Full teardown (keeps ECR images)
 #   ./destroy-all.sh --destroy-ecr    # Full teardown including ECR repositories
+#   ./destroy-all.sh --yes            # Skip the confirmation prompt (automation)
 # ==============================================================================
 
 set -euo pipefail
@@ -26,23 +27,39 @@ CFN_STACK_NAME="${CFN_STACK_NAME:-observability-eks-stack}"
 AWS_REGION="${AWS_REGION:-ap-south-1}"
 TERRAFORM_DIR="${TERRAFORM_DIR:-terraform}"
 DESTROY_ECR=false
+ASSUME_YES=false
 
 for arg in "$@"; do
-  case $arg in
-    --destroy-ecr)
-      DESTROY_ECR=true
-      shift
+  case "$arg" in
+    --destroy-ecr) DESTROY_ECR=true ;;
+    --yes|-y)      ASSUME_YES=true ;;
+    *)
+      echo "ERROR: unknown argument '$arg'. Supported: --destroy-ecr, --yes" >&2
+      exit 1
       ;;
   esac
 done
+
+ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text | tr -d '\r')
 
 echo "=================================================================="
 echo " Starting Safe Teardown for AWS EKS Project"
 echo " Cluster:          $CLUSTER_NAME"
 echo " CloudFormation:   $CFN_STACK_NAME"
 echo " Region:           $AWS_REGION"
+echo " AWS Account:      $ACCOUNT_ID"
 echo " Destroy ECR:      $DESTROY_ECR"
 echo "=================================================================="
+
+# Destructive and irreversible: make the operator confirm the target account
+# and cluster before anything is deleted.
+if [[ "$ASSUME_YES" != "true" ]]; then
+  read -r -p "Type the cluster name ('$CLUSTER_NAME') to confirm teardown in account $ACCOUNT_ID: " CONFIRM
+  if [[ "$CONFIRM" != "$CLUSTER_NAME" ]]; then
+    echo "Confirmation did not match. Nothing was deleted." >&2
+    exit 1
+  fi
+fi
 
 # ==============================================================================
 # STEP 1: Delete ArgoCD Applications (stops GitOps from recreating resources)
@@ -89,6 +106,7 @@ if aws eks describe-cluster --name "$CLUSTER_NAME" --region "$AWS_REGION" >/dev/
     kubectl delete svc --all -n observability --timeout=60s || true
     kubectl delete deployments --all -n observability --timeout=60s || true
     kubectl delete hpa --all -n observability --timeout=30s || true
+    kubectl delete pdb --all -n observability --timeout=30s || true
   fi
 
   # --- Delete Monitoring stack (Helm-based or declarative) ---
@@ -140,8 +158,6 @@ fi
 
 # Delete the IRSA IAM role created by install-lb-controller.sh
 ROLE_NAME="${CLUSTER_NAME}-alb-controller-irsa-role"
-ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text 2>/dev/null | tr -d '\r' || true)
-
 if [[ -n "$ACCOUNT_ID" ]]; then
   if aws iam get-role --role-name "$ROLE_NAME" >/dev/null 2>&1; then
     echo "  -> Detaching policies and deleting IRSA role '$ROLE_NAME'..."

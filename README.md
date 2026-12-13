@@ -17,18 +17,9 @@ terraform apply
 
 ### 2. Build & Push Images to Amazon ECR
 ```bash
-AWS_REGION="ap-south-1"
-BACKEND_ECR_URI=$(terraform -chdir=terraform output -raw ecr_backend_repository_uri)
-FRONTEND_ECR_URI=$(terraform -chdir=terraform output -raw ecr_frontend_repository_uri)
-
-aws ecr get-login-password --region $AWS_REGION | docker login --username AWS --password-stdin "${BACKEND_ECR_URI%/*}"
-
-docker build -t $BACKEND_ECR_URI:latest ./application/backend
-docker push $BACKEND_ECR_URI:latest
-
-docker build -t $FRONTEND_ECR_URI:latest ./application/frontend
-docker push $FRONTEND_ECR_URI:latest
+./build-push-img-to-ecr.sh
 ```
+Each image is pushed with an immutable git-SHA tag plus `latest`. Pass an explicit tag as the first argument to override.
 
 ### 3. Provision EKS Cluster via CloudFormation
 ```bash
@@ -54,4 +45,20 @@ kubectl apply -f k8s/manifests/namespace.yaml
 kubectl apply -f k8s/manifests/backend/
 kubectl apply -f k8s/manifests/frontend/
 kubectl apply -f k8s/manifests/ingress.yaml
+kubectl apply -k k8s/manifests/monitoring
+```
+
+For GitOps instead of manual `kubectl apply`, run `./scripts/install-argocd.sh` then `./scripts/install-monitoring-argocd.sh`.
+
+## Reliability & Observability
+- **SLO**: 99% of backend requests succeed (non-5xx) over 30 days. Multi-window burn-rate alerts live in `k8s/manifests/monitoring/prometheus/alert-rules.yml`.
+- **Metrics**: the backend exposes RED metrics (`http_requests_total`, `http_request_duration_seconds`) and structured JSON logs.
+- **Availability**: PodDisruptionBudgets, zone/node topology spread, HPA-owned replica counts, and a `preStop` drain plus readiness-aware graceful shutdown for zero-downtime rollouts.
+- **Hardening**: containers run non-root with a read-only root filesystem and all Linux capabilities dropped.
+- **CI**: `.github/workflows/ci.yml` runs unit tests, ShellCheck, hadolint, `terraform validate`, kubeconform, and `promtool` on every pull request.
+
+## Teardown
+```bash
+./destroy-all.sh                # prompts for the cluster name before deleting
+./destroy-all.sh --destroy-ecr  # also removes ECR repositories
 ```
