@@ -11,7 +11,8 @@
 ### 1. Provision Base Network, ECR & IAM via Terraform
 ```bash
 cd terraform
-terraform init
+cp backend.hcl.example backend.hcl   # set your state bucket name
+terraform init -backend-config=backend.hcl
 terraform apply
 ```
 
